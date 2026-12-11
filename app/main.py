@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Event, Thread
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,7 +29,17 @@ async def lifespan(_: FastAPI):
         ensure_admin(db)
     finally:
         db.close()
-    yield
+    # 应用一起动，就把「今日详情缓存」的后台循环带起来，进程退出时跟着停
+    from app.jobs.cache_details import run_loop
+
+    cache_stop = Event()
+    cache_worker = Thread(target=run_loop, args=(cache_stop,), name="detail-cache", daemon=True)
+    cache_worker.start()
+    try:
+        yield
+    finally:
+        cache_stop.set()
+        cache_worker.join(timeout=5)
 
 
 def create_app() -> FastAPI:

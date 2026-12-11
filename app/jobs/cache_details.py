@@ -1,9 +1,12 @@
 """定时把今天的计划详情一条一条写入 Redis 3 号库。
 
 10 月 1 日到昨天的数据在数据库里，页面只读库。这个任务只缓存今天。
-单独运行：
 
-    D:\\fastapi-project\\zhitou\\.venv\\Scripts\\python.exe -m app.jobs.cache_details
+正常情况下它跟应用一起启动（main.py 的 lifespan 里起后台线程），不用单独跑。
+需要手动跑时：
+
+    python -m app.jobs.cache_details --once    # 只跑一轮
+    python -m app.jobs.cache_details --serve   # 独立常驻循环
 """
 from __future__ import annotations
 
@@ -184,16 +187,27 @@ def fill_stored_details() -> dict:
     return {"saved": saved, "missed": missed, "updated": already}
 
 
-def serve() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    while True:
-        settings = get_settings()
-        wait = max(settings.detail_cache_interval_minutes, 1) * 60
+def _sleep(stop, seconds: float) -> None:
+    # 分小段睡，进程要停的时候能很快响应
+    deadline = time.monotonic() + seconds
+    while (stop is None or not stop.is_set()) and time.monotonic() < deadline:
+        time.sleep(min(5.0, max(0.0, deadline - time.monotonic())))
+
+
+def run_loop(stop=None) -> None:
+    """缓存循环：每隔 detail_cache_interval_minutes 分钟跑一轮。
+
+    平时由 main.py 在应用启动时用后台线程带起来（传 stop 事件，进程退出跟着停）；
+    也可以独立常驻运行（不传 stop）。
+    """
+    settings = get_settings()
+    wait = max(settings.detail_cache_interval_minutes, 1) * 60
+    while stop is None or not stop.is_set():
         try:
             client().ping()
         except Exception:
             logger.exception("Redis 3 号库连不上，1 分钟后重试")
-            time.sleep(60)
+            _sleep(stop, 60)
             continue
         started = time.monotonic()
         try:
@@ -201,7 +215,12 @@ def serve() -> None:
         except Exception:
             logger.exception("详情缓存这一轮失败，下一轮再试")
         spent = time.monotonic() - started
-        time.sleep(max(30.0, wait - spent))
+        _sleep(stop, max(30.0, wait - spent))
+
+
+def serve() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    run_loop()
 
 
 if __name__ == "__main__":
