@@ -21,4 +21,7 @@ def get_current_user(
     user = db.get(User, parsed[0])
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="请先登录")
+    # 令牌里的密码标记和库里的对不上，说明改过密码，踢下线重新登
+    if parsed[2] != user.password_hash[:16]:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="密码已修改，请重新登录")
     return user

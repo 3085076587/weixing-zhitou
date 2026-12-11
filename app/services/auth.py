@@ -45,23 +45,25 @@ def authenticate(db: Session, username: str, password: str) -> User | None:
 def issue_token(user: User) -> str:
     settings = get_settings()
     expires = int(time.time()) + settings.token_expire_minutes * 60
-    payload = f"{user.id}|{user.username}|{expires}"
+    # token 里带上密码的标记，密码一改，之前发出去的令牌就全部作废
+    pwd_mark = user.password_hash[:16]
+    payload = f"{user.id}|{user.username}|{expires}|{pwd_mark}"
     signature = hmac.new(settings.secret_key.encode(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}|{signature}"
 
 
-def read_token(token: str) -> tuple[int, str] | None:
+def read_token(token: str) -> tuple[int, str, str] | None:
     parts = token.split("|")
-    if len(parts) != 4:
+    if len(parts) != 5:
         return None
-    user_id, username, expires, signature = parts
-    payload = f"{user_id}|{username}|{expires}"
+    user_id, username, expires, pwd_mark, signature = parts
+    payload = f"{user_id}|{username}|{expires}|{pwd_mark}"
     expected = hmac.new(get_settings().secret_key.encode(), payload.encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(signature, expected):
         return None
     try:
         if int(expires) < int(time.time()):
             return None
-        return int(user_id), username
+        return int(user_id), username, pwd_mark
     except ValueError:
         return None

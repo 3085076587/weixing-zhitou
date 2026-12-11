@@ -205,5 +205,17 @@ def serve() -> None:
 
 
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="今日计划详情缓存")
+    parser.add_argument("--serve", action="store_true", help="常驻循环，每 10 分钟自动跑一轮")
+    parser.add_argument("--once", action="store_true", help="只跑一轮就退出（配合 crontab 用）")
+    args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    print(fill_stored_details())
+    if args.serve:
+        serve()
+    elif args.once:
+        print(run_once())
+    else:
+        # 不带参数就是老行为：把 Redis 里已有的详情补进数据库
+        print(fill_stored_details())
