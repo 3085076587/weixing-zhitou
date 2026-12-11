@@ -187,6 +187,24 @@ def fill_stored_details() -> dict:
     return {"saved": saved, "missed": missed, "updated": already}
 
 
+def _sync_today_to_db() -> None:
+    """把「今天」的汇总、投放号、被投视频写进数据库。
+
+    看板页面只读数据库，Redis 只是个中转站，所以光缓存还不行，
+    每一轮都得把今天的数据也入库，页面上的「今天」才有数。
+    详情直接从 Redis 拿，不重复打详情接口。
+    """
+    from app.db.session import SessionLocal
+    from app.services.sync import _save_slice
+
+    db = SessionLocal()
+    try:
+        saved = _save_slice(db, date.today(), date.today(), with_videos=True)
+        logger.info("今天的数据已入库，投放号 %s 个", saved)
+    finally:
+        db.close()
+
+
 def _sleep(stop, seconds: float) -> None:
     # 分小段睡，进程要停的时候能很快响应
     deadline = time.monotonic() + seconds
@@ -214,6 +232,10 @@ def run_loop(stop=None) -> None:
             run_once()
         except Exception:
             logger.exception("详情缓存这一轮失败，下一轮再试")
+        try:
+            _sync_today_to_db()
+        except Exception:
+            logger.exception("今天的数据入库失败，下一轮再试")
         spent = time.monotonic() - started
         _sleep(stop, max(30.0, wait - spent))
 
